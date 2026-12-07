@@ -1,49 +1,53 @@
-`default_nettype none
-`timescale 1ns / 1ps
+# SPDX-FileCopyrightText: © 2024 Tiny Tapeout
+# SPDX-License-Identifier: Apache-2.0
 
-/* This testbench just instantiates the module and makes some convenient wires
-   that can be driven / tested by the cocotb test.py.
-*/
-module tb ();
+import cocotb
+from cocotb.clock import Clock
+from cocotb.triggers import ClockCycles
 
-  // Dump the signals to a FST file. You can view it with gtkwave or surfer.
-  initial begin
-    $dumpfile("tb.fst");
-    $dumpvars(0, tb);
-    #1;
-  end
 
-  // Wire up the inputs and outputs:
-  reg clk;
-  reg rst_n;
-  reg ena;
-  reg [7:0] ui_in;
-  reg [7:0] uio_in;
-  wire [7:0] uo_out;
-  wire [7:0] uio_out;
-  wire [7:0] uio_oe;
-`ifdef GL_TEST
-  wire VPWR = 1'b1;
-  wire VGND = 1'b0;
-`endif
+@cocotb.test()
+async def test_project(dut):
+    dut._log.info("Start ALU test")
 
-  // Replace tt_um_example with your module name:
-  tt_um_example user_project (
+    clock = Clock(dut.clk, 10, unit="us")
+    cocotb.start_soon(clock.start())
 
-      // Include power ports for the Gate Level test:
-`ifdef GL_TEST
-      .VPWR(VPWR),
-      .VGND(VGND),
-`endif
+    # Reset
+    dut.ena.value = 1
+    dut.ui_in.value = 0
+    dut.uio_in.value = 0
+    dut.rst_n.value = 0
+    await ClockCycles(dut.clk, 5)
+    dut.rst_n.value = 1
+    await ClockCycles(dut.clk, 1)
 
-      .ui_in  (ui_in),    // Dedicated inputs
-      .uo_out (uo_out),   // Dedicated outputs
-      .uio_in (uio_in),   // IOs: Input path
-      .uio_out(uio_out),  // IOs: Output path
-      .uio_oe (uio_oe),   // IOs: Enable path (active high: 0=input, 1=output)
-      .ena    (ena),      // enable - goes high when design is selected
-      .clk    (clk),      // clock
-      .rst_n  (rst_n)     // not reset
-  );
+    # 1. Suma: A = 4, B = 3 -> 7 (M=0, S=00 -> uio_in=0)
+    dut.ui_in.value = (3 << 4) | 4
+    dut.uio_in.value = 0
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 7
 
-endmodule
+    # 2. Resta: A = 9, B = 4 -> 5 (M=0, S=01 -> uio_in=1)
+    dut.ui_in.value = (4 << 4) | 9
+    dut.uio_in.value = 1
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 5
+
+    # 3. Multiplicacion: A = 4, B = 3 -> 12 (M=0, S=10 -> uio_in=2)
+    dut.ui_in.value = (3 << 4) | 4
+    dut.uio_in.value = 2
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 12
+
+    # 4. Division: A[1:0] = 3, B[1:0] = 2 -> q=1 (bits 1:0), r=1 (bits 5:4) -> 0x11 = 17 (M=0, S=11 -> uio_in=3)
+    dut.ui_in.value = (2 << 4) | 3
+    dut.uio_in.value = 3
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 0x11
+
+    # 5. AND: A = 0b1100 (12), B = 0b1010 (10) -> 0b1000 (8) (M=1, S=00 -> uio_in=4)
+    dut.ui_in.value = (10 << 4) | 12
+    dut.uio_in.value = 4
+    await ClockCycles(dut.clk, 1)
+    assert int(dut.uo_out.value) == 8
